@@ -1,0 +1,436 @@
+
+// 1. Basic Setup & Helpers
+
+const listEl = document.getElementById("profileList");
+const formEl = document.getElementById("profileForm");
+
+const getStore = (key) =>
+    new Promise((res) => chrome.storage.local.get([key], (d) => res(d[key])));
+
+const setStore = (obj) =>
+    new Promise((res) => chrome.storage.local.set(obj, res));
+
+
+
+// 2. Profile List Rendering
+
+async function renderProfiles() {
+    const profiles = (await getStore("profiles")) || [];
+    const activeId = await getStore("activeProfileId");
+    listEl.innerHTML = "";
+
+    if (!profiles.length) {
+        listEl.innerHTML = `<p style="font-size:12px;color:#64748b">কোনো প্রোফাইল নেই। নিচে তৈরি করুন।</p>`;
+        return;
+    }
+
+    profiles.forEach((p) => {
+        const card = document.createElement("div");
+        card.className = "profile-card" + (p.id === activeId ? " active" : "");
+        card.innerHTML = `
+      <div>
+        <strong style="font-size:13px">${p.applicantNameBn || p.applicantNameEn || "Unnamed"}</strong><br/>
+        <small style="color:#64748b">${p.mobile || p.email || ""}</small>
+      </div>
+      <div>
+        <button data-act="use" data-id="${p.id}">✅ Use</button>
+        <button data-act="edit" data-id="${p.id}">✏️</button>
+        <button data-act="del" data-id="${p.id}">🗑️</button>
+      </div>
+    `;
+        listEl.appendChild(card);
+    });
+}
+
+listEl.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const id = btn.dataset.id;
+
+    if (btn.dataset.act === "use") {
+        await setStore({ activeProfileId: id });
+        renderProfiles();
+    }
+
+    if (btn.dataset.act === "edit") {
+        const profiles = (await getStore("profiles")) || [];
+        const p = profiles.find((x) => x.id === id);
+        if (!p) return;
+
+        for (const key in p) {
+            if (formEl.elements[key]) {
+                formEl.elements[key].value = p[key];
+            }
+        }
+
+        formEl.dataset.editId = id;
+        document.getElementById("saveBtn").textContent = "🔄 আপডেট করুন";
+        document.getElementById("cancelEditBtn").style.display = "block";
+
+        formEl.closest("details").open = true;
+        formEl.scrollIntoView({ behavior: "smooth" });
+    }
+
+    if (btn.dataset.act === "del") {
+        let profiles = (await getStore("profiles")) || [];
+        profiles = profiles.filter((p) => p.id !== id);
+        await setStore({ profiles });
+        const act = await getStore("activeProfileId");
+        if (act === id) await setStore({ activeProfileId: null });
+        renderProfiles();
+    }
+});
+
+
+// 3. Profile Form Submit
+
+
+formEl.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(formEl).entries());
+
+    let profiles = (await getStore("profiles")) || [];
+    const editId = formEl.dataset.editId;
+
+    if (editId) {
+        const index = profiles.findIndex((p) => p.id === editId);
+        if (index !== -1) {
+            profiles[index] = { ...profiles[index], ...data };
+        }
+        await setStore({ profiles });
+        alert("✅ প্রোফাইল আপডেট হয়েছে!");
+    } else {
+        data.id = "p_" + Date.now();
+        profiles.push(data);
+        await setStore({ profiles, activeProfileId: data.id });
+        alert("✅ নতুন প্রোফাইল সেভ হয়েছে!");
+    }
+
+    cancelEdit();
+});
+
+function cancelEdit() {
+    formEl.reset();
+    delete formEl.dataset.editId;
+    document.getElementById("saveBtn").textContent = "💾 সেভ করুন";
+    document.getElementById("cancelEditBtn").style.display = "none";
+    renderProfiles();
+}
+
+document.getElementById("cancelEditBtn").addEventListener("click", cancelEdit);
+
+
+
+// 4. Fill Button
+
+document.getElementById("fillBtn").addEventListener("click", async () => {
+    const id = await getStore("activeProfileId");
+    const profiles = (await getStore("profiles")) || [];
+    const activeProfile = profiles.find((p) => p.id === id);
+
+    if (!activeProfile) {
+        alert("আগে একটি প্রোফাইল তৈরি ও সিলেক্ট করুন।");
+        return;
+    }
+
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: (profile) => window.__autofillWithProfile(profile),
+        args: [activeProfile],
+    });
+});
+
+
+
+// 5. Custom Field Management (সব ডিফল্ট ফিল্ড সহ)
+
+const manageBtn = document.getElementById("manageCustomFieldBtn");
+const modal = document.getElementById("customFieldModal");
+const saveBtn = document.getElementById("saveCustomFieldBtn");
+const resetBtn = document.getElementById("resetFieldFormBtn");
+const listContainer = document.getElementById("customFieldsList");
+const formTitle = document.getElementById("fieldFormTitle");
+
+let editingFieldName = null;
+
+manageBtn.addEventListener("click", () => {
+    modal.style.display = modal.style.display === "none" ? "block" : "none";
+    if (modal.style.display === "block") renderCustomFieldsList();
+});
+
+function resetFormArea() {
+    editingFieldName = null;
+    document.getElementById("newFieldName").value = "";
+    document.getElementById("newFieldKeywords").value = "";
+    document.getElementById("newFieldName").disabled = false;
+    formTitle.textContent = "নতুন ফিল্ড যোগ করুন";
+    saveBtn.textContent = "সেভ";
+    saveBtn.style.background = "#2563eb";
+}
+
+resetBtn.addEventListener("click", resetFormArea);
+
+// 💡 এখানে আপনার ফর্মের সব ডিফল্ট ফিল্ডের তালিকা দেওয়া হলো
+const DEFAULT_RULES = {
+    applicantNameBn: ["আবেদনকারীর নাম", "applicant name (বাংলা", "applicantnamebn"],
+    applicantNameEn: ["applicant's name", "applicant name", "name (english"],
+    fatherNameBn: ["পিতার নাম", "father name (বাংলা", "fathernamebn"],
+    fatherNameEn: ["father's name", "father name", "fathername"],
+    motherNameBn: ["মাতার নাম", "mother name (বাংলা", "mothernamebn"],
+    motherNameEn: ["mother's name", "mother name", "mothername"],
+    dob: ["date of birth", "জন্ম তারিখ", "dob", "birthdate"],
+    nationality: ["nationality", "জাতীয়তা"],
+    religion: ["religion", "ধর্ম"],
+    gender: ["gender", "লিঙ্গ"],
+    nid: ["national id", "nid", "জাতীয় পরিচয়পত্র", "nationalid"],
+    birthReg: ["birth registration", "জন্ম নিবন্ধন", "birthreg"],
+    passport: ["passport", "পাসপোর্ট"],
+    marital: ["marital", "বৈবাহিক"],
+    mobile: ["mobile number", "mobile", "মোবাইল", "phone"],
+    mobileConfirm: ["confirm mobile", "confirm mobile number", "মোবাইল নিশ্চিত"],
+    email: ["email", "ইমেইল", "e-mail"],
+    quota: ["quota", "কোটা"],
+    deptStatus: ["departmental status", "departmental", "বিভাগীয়"],
+
+    // Present Address
+    presentCareOfBn: ["care of", "careof", "present_careof", "presentcareof"],
+    presentCareOfEn: ["present care of"],
+    presentVillageBn: ["village", "road", "house", "flat", "গ্রাম", "রোড", "present_village"],
+    presentVillageEn: ["present house", "present road", "present village"],
+    presentPostOfficeBn: ["ডাকঘর", "post office", "present_post"],
+    presentPostOfficeEn: ["present post office"],
+    presentUpazilaBn: ["উপজেলা", "থানা", "present_upazila"],
+    presentUpazilaEn: ["present upazila", "present p.s"],
+    presentDistrictBn: ["জেলা", "present_district"],
+    presentDistrictEn: ["present district"],
+    presentPostCode: ["পোস্ট কোড", "post code", "postcode", "present_postcode"],
+
+    // Permanent Address
+    permanentCareOfBn: ["care of", "careof", "permanent_careof", "permanentcareof"],
+    permanentCareOfEn: ["permanent care of"],
+    permanentVillageBn: ["village", "road", "house", "flat", "গ্রাম", "রোড", "permanent_village"],
+    permanentVillageEn: ["permanent house", "permanent road", "permanent village"],
+    permanentPostOfficeBn: ["ডাকঘর", "post office", "permanent_post"],
+    permanentPostOfficeEn: ["permanent post office"],
+    permanentUpazilaBn: ["উপজেলা", "থানা", "permanent_upazila"],
+    permanentUpazilaEn: ["permanent upazila", "permanent p.s"],
+    permanentDistrictBn: ["জেলা", "permanent_district"],
+    permanentDistrictEn: ["permanent district"],
+    permanentPostCode: ["পোস্ট কোড", "post code", "postcode", "permanent_postcode"],
+
+    // SSC
+    sscExam: ["ssc examination", "ssc exam"],
+    sscRoll: ["ssc roll", "ssc roll no", "roll no"],
+    sscRegNo: ["ssc reg", "ssc registration", "ssc reg no"],
+    sscGroup: ["ssc group", "group/subject"],
+    sscBoard: ["ssc board", "board"],
+    sscResult: ["ssc result", "result"],
+    sscYear: ["ssc passing", "passing year"],
+
+    // HSC
+    hscExam: ["hsc examination", "hsc exam", "diploma"],
+    hscRoll: ["hsc roll", "hsc roll no"],
+    hscRegNo: ["hsc reg", "hsc registration", "hsc reg no"],
+    hscGroup: ["hsc group", "group/subject"],
+    hscBoard: ["hsc board", "board"],
+    hscResult: ["hsc result", "result"],
+    hscYear: ["hsc passing", "passing year"],
+
+    // Graduation
+    gradExam: ["graduation examination", "graduation exam", "b.sc"],
+    gradSubject: ["subject/degree", "graduation subject", "degree"],
+    gradUniversity: ["university", "institution", "inst"],
+    gradResult: ["graduation result", "cgpa", "result"],
+    gradYear: ["graduation passing", "passing year"],
+    gradDuration: ["course duration", "duration"]
+};
+
+async function renderCustomFieldsList() {
+    const customFields = (await getStore("customFields")) || {};
+
+    // ডিফল্ট + কাস্টম ফিল্ড মিক্স করা
+    const allFields = { ...DEFAULT_RULES, ...customFields };
+
+    listContainer.innerHTML = "";
+
+    if (Object.keys(allFields).length === 0) {
+        listContainer.innerHTML = `<p style="font-size:11px; color:#64748b; text-align:center;">কোনো ফিল্ড নেই।</p>`;
+        return;
+    }
+
+    for (const [fieldName, keywords] of Object.entries(allFields)) {
+        const isDefault = DEFAULT_RULES.hasOwnProperty(fieldName);
+        const isEdited = customFields.hasOwnProperty(fieldName);
+
+        const item = document.createElement("div");
+        item.style.cssText = "display:flex; justify-content:space-between; align-items:center; padding: 6px; border-bottom: 1px solid #f1f5f9; font-size: 12px;";
+
+        item.innerHTML = `
+      <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width: 60%;">
+        <strong>${fieldName}</strong> 
+        ${isDefault ? '<span style="font-size:9px; background:#e2e8f0; padding:1px 4px; border-radius:4px; color:#475569;">Default</span>' : '<span style="font-size:9px; background:#dcfce7; padding:1px 4px; border-radius:4px; color:#166534;">Custom</span>'}
+        ${isEdited ? '<span style="font-size:9px; background:#fef08a; padding:1px 4px; border-radius:4px; color:#854d0e;">Edited</span>' : ''}
+        <br>
+        <small style="color:#64748b; font-size:10px;">${keywords.slice(0, 3).join(", ")}${keywords.length > 3 ? '...' : ''}</small>
+      </div>
+      <div>
+        <button data-edit="${fieldName}" style="background:#f59e0b; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px;">✏️</button>
+        ${isEdited ? `<button data-reset="${fieldName}" style="background:#3b82f6; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px;" title="ডিফল্টে ফিরে যান">↩️</button>` : ''}
+        ${!isDefault ? `<button data-del="${fieldName}" style="background:#ef4444; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px;">🗑️</button>` : ''}
+      </div>
+    `;
+        listContainer.appendChild(item);
+    }
+
+    // এডিট বাটন ইভেন্ট
+    listContainer.querySelectorAll("button[data-edit]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const field = btn.dataset.edit;
+            editingFieldName = field;
+
+            document.getElementById("newFieldName").value = field;
+            document.getElementById("newFieldName").disabled = true;
+            document.getElementById("newFieldKeywords").value = allFields[field].join(", ");
+
+            formTitle.textContent = `"${field}" ফিল্ডের কীওয়ার্ড এডিট করুন`;
+            saveBtn.textContent = "আপডেট";
+            saveBtn.style.background = "#f59e0b";
+        });
+    });
+
+    // ডিলিট বাটন ইভেন্ট
+    listContainer.querySelectorAll("button[data-del]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const field = btn.dataset.del;
+            if (!confirm(`আপনি কি "${field}" ফিল্ডটি ডিলিট করতে চান?`)) return;
+
+            let customFields = (await getStore("customFields")) || {};
+            delete customFields[field];
+            await setStore({ customFields });
+
+            const inputEl = formEl.elements[field];
+            if (inputEl && inputEl.closest('label')) {
+                inputEl.closest('label').remove();
+            }
+
+            renderCustomFieldsList();
+            if (editingFieldName === field) resetFormArea();
+        });
+    });
+
+    // রিসেট বাটন ইভেন্ট
+    listContainer.querySelectorAll("button[data-reset]").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const field = btn.dataset.reset;
+            if (!confirm(`আপনি কি "${field}" ফিল্ডটি ডিফল্ট কীওয়ার্ডে ফিরিয়ে নিতে চান?`)) return;
+
+            let customFields = (await getStore("customFields")) || {};
+            delete customFields[field];
+            await setStore({ customFields });
+
+            renderCustomFieldsList();
+            if (editingFieldName === field) resetFormArea();
+        });
+    });
+}
+
+// সেভ / আপডেট বাটন ইভেন্ট
+saveBtn.addEventListener("click", async () => {
+    const name = document.getElementById("newFieldName").value.trim();
+    const keywordsStr = document.getElementById("newFieldKeywords").value.trim();
+
+    if (!name || !keywordsStr) {
+        alert("ফিল্ডের নাম এবং অন্তত একটি কীওয়ার্ড দিতে হবে!");
+        return;
+    }
+
+    const keywords = keywordsStr.split(",").map((k) => k.trim().toLowerCase()).filter(Boolean);
+    let customFields = (await getStore("customFields")) || {};
+
+    customFields[name] = keywords;
+    await setStore({ customFields });
+
+    addInputToForm(name);
+
+    alert(editingFieldName ? `✅ "${name}" ফিল্ডটি আপডেট হয়েছে!` : `✅ "${name}" ফিল্ডটি সফলভাবে যোগ হয়েছে!`);
+
+    renderCustomFieldsList();
+    resetFormArea();
+});
+
+function addInputToForm(fieldName, displayName = null) {
+    if (formEl.elements[fieldName]) return;
+
+    const label = document.createElement("label");
+    // যদি ডিসপ্লে নেম না দেওয়া হয়, তবে ফিল্ডের নাম থেকে অটো তৈরি হবে
+    const labelText = displayName || fieldName.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase());
+
+    label.innerHTML = `${labelText} <input name="${fieldName}" />`;
+
+    formEl.insertBefore(label, formEl.querySelector('button[type="submit"]').parentElement);
+}
+
+async function loadCustomFieldsOnStartup() {
+    // ১. আপনার সব ডিফল্ট ফিল্ডের একটি লিস্ট (যাতে পুরনো প্রোফাইলেও নতুন ফিল্ডগুলো এডিট করা যায়)
+    const allDefaultFields = {
+        "sscRegNo": "SSC Reg No",
+        "hscRegNo": "HSC Reg No"
+    };
+
+    for (const [key, label] of Object.entries(allDefaultFields)) {
+        addInputToForm(key, label);
+    }
+
+    // ২. কাস্টম ফিল্ডগুলো লোড করা
+    const customFields = (await getStore("customFields")) || {};
+    for (const fieldName in customFields) {
+        addInputToForm(fieldName);
+    }
+}
+
+// রান
+renderProfiles();
+loadCustomFieldsOnStartup();
+
+
+
+// 6. Export / Import Logic
+
+document.getElementById("exportBtn").addEventListener("click", async () => {
+    const profiles = (await getStore("profiles")) || [];
+    const customFields = (await getStore("customFields")) || {};
+
+    const exportData = { profiles, customFields };
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportData, null, 2));
+
+    const downloadAnchor = document.createElement("a");
+    downloadAnchor.setAttribute("href", dataStr);
+    downloadAnchor.setAttribute("download", `form_filler_backup_${Date.now()}.json`);
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+});
+
+document.getElementById("importBtn").addEventListener("click", () => {
+    document.getElementById("importFile").click();
+});
+
+document.getElementById("importFile").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+        try {
+            const importedData = JSON.parse(event.target.result);
+            if (importedData.profiles) await setStore({ profiles: importedData.profiles });
+            if (importedData.customFields) await setStore({ customFields: importedData.customFields });
+            alert("✅ ডেটা সফলভাবে ইমপোর্ট হয়েছে!");
+            renderProfiles();
+        } catch (err) {
+            alert("❌ ভুল ফাইল ফরম্যাট!");
+        }
+    };
+    reader.readAsText(file);
+});
