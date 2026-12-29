@@ -1,79 +1,119 @@
-// 1. Storage Helpers (Android-safe)
+// STORAGE: localStorage PRIMARY (synchronous, Android-safe)
+// chrome.storage.local = optional mirror (never blocks UI)
 
 const listEl = document.getElementById("profileList");
 const formEl = document.getElementById("profileForm");
 
-// chrome.storage.local callback-based; Android WebView এ иногда fail করে।
-// তাই Promise wrapper + fallback localStorage (popup page er jonno)
-function getStore(key) {
-    return new Promise((resolve) => {
-        try {
-            chrome.storage.local.get([key], (d) => {
-                if (chrome.runtime.lastError) {
-                    console.warn("storage.get error:", chrome.runtime.lastError);
-                    resolve(safeLocalGet(key));
-                } else {
-                    resolve(d ? d[key] : undefined);
-                }
+const LS_PREFIX = "aff_";
+
+// Synchronous localStorage read — NEVER fails on Android
+function lsGet(key) {
+    try {
+        const raw = localStorage.getItem(LS_PREFIX + key);
+        return raw ? JSON.parse(raw) : undefined;
+    } catch (e) {
+        console.warn("lsGet error", key, e);
+        return undefined;
+    }
+}
+
+// Synchronous localStorage write — NEVER fails on Android
+function lsSet(key, value) {
+    try {
+        localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+        return true;
+    } catch (e) {
+        console.warn("lsSet error", key, e);
+        return false;
+    }
+}
+
+// Mirror to chrome.storage.local — fire-and-forget, never awaited, never blocks
+function mirrorToChrome(key, value) {
+    try {
+        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+            chrome.storage.local.set({ [key]: value }, () => {
+                // callback ignore — error holeo kichu korte hobe na
+                void chrome.runtime.lastError;
             });
-        } catch (e) {
-            console.warn("storage.get throw:", e);
-            resolve(safeLocalGet(key));
         }
-    });
+    } catch (e) { /* ignore */ }
+}
+
+// Unified API — synchronous! (no Promise, no await needed)
+function getStore(key) {
+    // localStorage primary
+    let v = lsGet(key);
+    // first time hole chrome.storage theke migrate kori (sync holeo, callback ignore)
+    if (v === undefined) {
+        try {
+            if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+                chrome.storage.local.get([key], (d) => {
+                    if (!chrome.runtime.lastError && d && d[key] !== undefined) {
+                        lsSet(key, d[key]);
+                        // migrate hole render call korbo
+                        if (key === "profiles") renderProfiles();
+                    }
+                });
+            }
+        } catch (e) { /* ignore */ }
+    }
+    return v;
 }
 
 function setStore(obj) {
-    return new Promise((resolve) => {
-        try {
-            chrome.storage.local.set(obj, () => {
-                if (chrome.runtime.lastError) {
-                    console.warn("storage.set error:", chrome.runtime.lastError);
-                    safeLocalSet(obj);
-                }
-                resolve();
-            });
-        } catch (e) {
-            console.warn("storage.set throw:", e);
-            safeLocalSet(obj);
-            resolve();
-        }
-    });
+    // localStorage e synchronous save — eta main
+    for (const k in obj) {
+        lsSet(k, obj[k]);
+        mirrorToChrome(k, obj[k]);
+    }
+    // Promise return kori jate await kora geleo kaj kore, kintu already saved
+    return Promise.resolve();
 }
 
-// Fallback: popup-er localStorage (Android e chrome.storage fail korle)
-function safeLocalGet(key) {
-    try {
-        const raw = localStorage.getItem("aff_" + key);
-        return raw ? JSON.parse(raw) : undefined;
-    } catch (e) { return undefined; }
-}
-function safeLocalSet(obj) {
-    try {
-        for (const k in obj) {
-            localStorage.setItem("aff_" + k, JSON.stringify(obj[k]));
-        }
-    } catch (e) { console.warn("localStorage fallback failed", e); }
-}
-
-// Safe alert/confirm (Android WebView e block holeo crash na kore)
+// Safe alert — Android WebView e alert() freeze kore, tai amra own toast use korbo
 function safeAlert(msg) {
-    try { alert(msg); } catch (e) { console.log("[ALERT]", msg); }
-}
-function safeConfirm(msg) {
-    try { return confirm(msg); } catch (e) { console.log("[CONFIRM]", msg); return true; }
+    try {
+        // Purono toast remove
+        const old = document.getElementById("affToast");
+        if (old) old.remove();
+
+        const t = document.createElement("div");
+        t.id = "affToast";
+        t.textContent = msg;
+        t.style.cssText = `
+            position: fixed; left: 10px; right: 10px; bottom: 10px;
+            background: #111827; color: #fff; padding: 10px 12px;
+            border-radius: 8px; font-size: 12px; z-index: 999999;
+            text-align: center; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            white-space: pre-line;
+        `;
+        document.body.appendChild(t);
+        setTimeout(() => { if (t.parentNode) t.remove(); }, 2500);
+    } catch (e) {
+        console.log("[ALERT]", msg);
+    }
 }
 
-// Unique ID generator
+function safeConfirm(msg) {
+    try { return confirm(msg); } catch (e) { return true; }
+}
+
 function newId() {
     return "p_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
 }
 
-// 2. Profile List Rendering
+function escapeHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[c]));
+}
 
-async function renderProfiles() {
-    const profiles = (await getStore("profiles")) || [];
-    const activeId = await getStore("activeProfileId");
+// PROFILE LIST
+
+function renderProfiles() {
+    const profiles = getStore("profiles") || [];
+    const activeId = getStore("activeProfileId");
     listEl.innerHTML = "";
 
     if (!profiles.length) {
@@ -99,24 +139,18 @@ async function renderProfiles() {
     });
 }
 
-function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[c]));
-}
-
-listEl.addEventListener("click", async (e) => {
+listEl.addEventListener("click", (e) => {
     const btn = e.target.closest("button");
     if (!btn) return;
     const id = btn.dataset.id;
 
     if (btn.dataset.act === "use") {
-        await setStore({ activeProfileId: id });
+        setStore({ activeProfileId: id });
         renderProfiles();
     }
 
     if (btn.dataset.act === "edit") {
-        const profiles = (await getStore("profiles")) || [];
+        const profiles = getStore("profiles") || [];
         const p = profiles.find((x) => x.id === id);
         if (!p) return;
 
@@ -131,27 +165,26 @@ listEl.addEventListener("click", async (e) => {
         document.getElementById("cancelEditBtn").style.display = "block";
 
         formEl.closest("details").open = true;
-        formEl.scrollIntoView({ behavior: "smooth" });
+        try { formEl.scrollIntoView({ behavior: "smooth" }); } catch (e) { }
     }
 
     if (btn.dataset.act === "del") {
         if (!safeConfirm("আপনি কি এই প্রোফাইল ডিলিট করতে চান?")) return;
-        let profiles = (await getStore("profiles")) || [];
+        let profiles = getStore("profiles") || [];
         profiles = profiles.filter((p) => p.id !== id);
-        await setStore({ profiles });
-        const act = await getStore("activeProfileId");
-        if (act === id) await setStore({ activeProfileId: null });
+        setStore({ profiles });
+        if (getStore("activeProfileId") === id) setStore({ activeProfileId: null });
         renderProfiles();
     }
 });
 
-// 3. Profile Form Submit
+// PROFILE FORM SUBMIT (save/update)
 
-formEl.addEventListener("submit", async (e) => {
+formEl.addEventListener("submit", (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(formEl).entries());
 
-    let profiles = (await getStore("profiles")) || [];
+    let profiles = getStore("profiles") || [];
     const editId = formEl.dataset.editId;
 
     if (editId) {
@@ -159,12 +192,12 @@ formEl.addEventListener("submit", async (e) => {
         if (index !== -1) {
             profiles[index] = { ...profiles[index], ...data };
         }
-        await setStore({ profiles });
+        setStore({ profiles });
         safeAlert("✅ প্রোফাইল আপডেট হয়েছে!");
     } else {
         data.id = newId();
         profiles.push(data);
-        await setStore({ profiles, activeProfileId: data.id });
+        setStore({ profiles, activeProfileId: data.id });
         safeAlert("✅ নতুন প্রোফাইল সেভ হয়েছে!");
     }
 
@@ -181,12 +214,11 @@ function cancelEdit() {
 
 document.getElementById("cancelEditBtn").addEventListener("click", cancelEdit);
 
-// 4. Fill Button
-
+// FILL BUTTON (Android-safe)
 
 document.getElementById("fillBtn").addEventListener("click", async () => {
-    const id = await getStore("activeProfileId");
-    const profiles = (await getStore("profiles")) || [];
+    const id = getStore("activeProfileId");
+    const profiles = getStore("profiles") || [];
     const activeProfile = profiles.find((p) => p.id === id);
 
     if (!activeProfile) {
@@ -194,13 +226,14 @@ document.getElementById("fillBtn").addEventListener("click", async () => {
         return;
     }
 
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.id) {
-        safeAlert("No active tab found");
-        return;
-    }
-
     try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        const tab = tabs && tabs[0];
+        if (!tab || !tab.id) {
+            safeAlert("No active tab found");
+            return;
+        }
+
         await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },
             func: (profile) => {
@@ -210,14 +243,14 @@ document.getElementById("fillBtn").addEventListener("click", async () => {
             },
             args: [activeProfile],
         });
+        safeAlert("✅ Fill হয়েছে!");
     } catch (err) {
         console.warn("executeScript error:", err);
-        safeAlert("Fill করতে সমস্যা হয়েছে: " + err.message);
+        safeAlert("Fill করতে সমস্যা: " + (err && err.message ? err.message : err));
     }
 });
 
-
-// 5. Custom Field Management
+// CUSTOM FIELD MANAGEMENT
 
 const manageBtn = document.getElementById("manageCustomFieldBtn");
 const modal = document.getElementById("customFieldModal");
@@ -309,8 +342,8 @@ const DEFAULT_RULES = {
     gradDuration: ["course duration", "duration"]
 };
 
-async function renderCustomFieldsList() {
-    const customFields = (await getStore("customFields")) || {};
+function renderCustomFieldsList() {
+    const customFields = getStore("customFields") || {};
     const allFields = { ...DEFAULT_RULES, ...customFields };
     listContainer.innerHTML = "";
 
@@ -328,11 +361,11 @@ async function renderCustomFieldsList() {
 
         item.innerHTML = `
       <div style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width: 60%;">
-        <strong>${fieldName}</strong> 
+        <strong>${escapeHtml(fieldName)}</strong> 
         ${isDefault ? '<span style="font-size:9px; background:#e2e8f0; padding:1px 4px; border-radius:4px; color:#475569;">Default</span>' : '<span style="font-size:9px; background:#dcfce7; padding:1px 4px; border-radius:4px; color:#166534;">Custom</span>'}
         ${isEdited ? '<span style="font-size:9px; background:#fef08a; padding:1px 4px; border-radius:4px; color:#854d0e;">Edited</span>' : ''}
         <br>
-        <small style="color:#64748b; font-size:10px;">${keywords.slice(0, 3).join(", ")}${keywords.length > 3 ? '...' : ''}</small>
+        <small style="color:#64748b; font-size:10px;">${escapeHtml(keywords.slice(0, 3).join(", "))}${keywords.length > 3 ? '...' : ''}</small>
       </div>
       <div>
         <button data-edit="${fieldName}" style="background:#f59e0b; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px;">✏️</button>
@@ -357,12 +390,12 @@ async function renderCustomFieldsList() {
     });
 
     listContainer.querySelectorAll("button[data-del]").forEach(btn => {
-        btn.addEventListener("click", async () => {
+        btn.addEventListener("click", () => {
             const field = btn.dataset.del;
             if (!safeConfirm(`আপনি কি "${field}" ফিল্ডটি ডিলিট করতে চান?`)) return;
-            let customFields = (await getStore("customFields")) || {};
+            let customFields = getStore("customFields") || {};
             delete customFields[field];
-            await setStore({ customFields });
+            setStore({ customFields });
             const inputEl = formEl.elements[field];
             if (inputEl && inputEl.closest('label')) inputEl.closest('label').remove();
             renderCustomFieldsList();
@@ -371,19 +404,19 @@ async function renderCustomFieldsList() {
     });
 
     listContainer.querySelectorAll("button[data-reset]").forEach(btn => {
-        btn.addEventListener("click", async () => {
+        btn.addEventListener("click", () => {
             const field = btn.dataset.reset;
             if (!safeConfirm(`আপনি কি "${field}" ফিল্ডটি ডিফল্ট কীওয়ার্ডে ফিরিয়ে নিতে চান?`)) return;
-            let customFields = (await getStore("customFields")) || {};
+            let customFields = getStore("customFields") || {};
             delete customFields[field];
-            await setStore({ customFields });
+            setStore({ customFields });
             renderCustomFieldsList();
             if (editingFieldName === field) resetFormArea();
         });
     });
 }
 
-saveBtn.addEventListener("click", async () => {
+saveBtn.addEventListener("click", () => {
     const name = document.getElementById("newFieldName").value.trim();
     const keywordsStr = document.getElementById("newFieldKeywords").value.trim();
     if (!name || !keywordsStr) {
@@ -391,11 +424,11 @@ saveBtn.addEventListener("click", async () => {
         return;
     }
     const keywords = keywordsStr.split(",").map((k) => k.trim().toLowerCase()).filter(Boolean);
-    let customFields = (await getStore("customFields")) || {};
+    let customFields = getStore("customFields") || {};
     customFields[name] = keywords;
-    await setStore({ customFields });
+    setStore({ customFields });
     addInputToForm(name);
-    safeAlert(editingFieldName ? `✅ "${name}" ফিল্ডটি আপডেট হয়েছে!` : `✅ "${name}" ফিল্ডটি সফলভাবে যোগ হয়েছে!`);
+    safeAlert(editingFieldName ? `✅ "${name}" আপডেট হয়েছে!` : `✅ "${name}" যোগ হয়েছে!`);
     renderCustomFieldsList();
     resetFormArea();
 });
@@ -408,24 +441,24 @@ function addInputToForm(fieldName, displayName = null) {
     formEl.insertBefore(label, formEl.querySelector('button[type="submit"]').parentElement);
 }
 
-async function loadCustomFieldsOnStartup() {
+function loadCustomFieldsOnStartup() {
     const allDefaultFields = { "sscRegNo": "SSC Reg No", "hscRegNo": "HSC Reg No" };
     for (const [key, label] of Object.entries(allDefaultFields)) addInputToForm(key, label);
-    const customFields = (await getStore("customFields")) || {};
+    const customFields = getStore("customFields") || {};
     for (const fieldName in customFields) addInputToForm(fieldName);
 }
 
+// EXPORT — Android-safe (Blob + textarea fallback)
 
-// 6. Export / Import — Android-safe (Blob + fallback textarea)
-
-document.getElementById("exportBtn").addEventListener("click", async () => {
-    const profiles = (await getStore("profiles")) || [];
-    const customFields = (await getStore("customFields")) || {};
+document.getElementById("exportBtn").addEventListener("click", () => {
+    const profiles = getStore("profiles") || [];
+    const customFields = getStore("customFields") || {};
     const exportData = { profiles, customFields, exportedAt: new Date().toISOString() };
     const jsonStr = JSON.stringify(exportData, null, 2);
     const fileName = `form_filler_backup_${Date.now()}.json`;
 
-    // Android-safe export: Blob URL + <a download> with fallback to textarea copy
+    // Try Blob download (desktop)
+    let downloadWorked = false;
     try {
         const blob = new Blob([jsonStr], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -436,20 +469,19 @@ document.getElementById("exportBtn").addEventListener("click", async () => {
         document.body.appendChild(a);
         a.click();
         setTimeout(() => {
-            URL.revokeObjectURL(url);
-            a.remove();
+            try { URL.revokeObjectURL(url); } catch (e) { }
+            if (a.parentNode) a.remove();
         }, 1000);
-
-        // Android WebView e download block holeo user ke text dekhabo
-        showExportFallback(jsonStr, fileName);
+        downloadWorked = true;
     } catch (err) {
-        console.warn("Blob export failed, fallback to textarea", err);
-        showExportFallback(jsonStr, fileName);
+        console.warn("Blob export failed", err);
     }
+
+    // ALWAYS show textarea fallback (Android e download na holeo user copy korte parbe)
+    showExportFallback(jsonStr, fileName);
 });
 
 function showExportFallback(jsonStr, fileName) {
-    // Purono fallback modal remove
     const old = document.getElementById("exportFallbackBox");
     if (old) old.remove();
 
@@ -464,10 +496,9 @@ function showExportFallback(jsonStr, fileName) {
       <div style="background:#fff; border-radius:10px; padding:12px; width:100%; max-width:340px; max-height:85vh; overflow:auto;">
         <h4 style="margin:0 0 8px 0; font-size:13px;">📤 Export Backup</h4>
         <p style="font-size:11px; color:#475569; margin:0 0 8px 0;">
-          যদি ফাইল ডাউনলোড না হয় (Android browser), নিচের টেক্সট কপি করে ফাইল হিসেবে সেভ করুন:<br>
-          <b>${fileName}</b>
+          ফাইল ডাউনলোড না হলে নিচের টেক্সট কপি করে <b>${escapeHtml(fileName)}</b> নামে সেভ করুন:
         </p>
-        <textarea id="exportTextArea" readonly style="width:100%; height:160px; font-size:10px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:6px; padding:6px;">${jsonStr}</textarea>
+        <textarea id="exportTextArea" readonly style="width:100%; height:160px; font-size:10px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:6px; padding:6px;">${escapeHtml(jsonStr)}</textarea>
         <div style="display:flex; gap:6px; margin-top:8px;">
           <button id="copyExportBtn" style="flex:1; background:#2563eb; color:#fff; border:none; padding:8px; border-radius:6px; cursor:pointer; font-size:12px;">📋 Copy</button>
           <button id="closeExportBtn" style="flex:1; background:#64748b; color:#fff; border:none; padding:8px; border-radius:6px; cursor:pointer; font-size:12px;">বন্ধ</button>
@@ -476,41 +507,55 @@ function showExportFallback(jsonStr, fileName) {
     `;
     document.body.appendChild(box);
 
-    document.getElementById("copyExportBtn").addEventListener("click", async () => {
+    document.getElementById("copyExportBtn").addEventListener("click", () => {
         const ta = document.getElementById("exportTextArea");
+        ta.focus();
         ta.select();
-        ta.setSelectionRange(0, 999999);
         try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(ta.value);
-                safeAlert("✅ কপি হয়েছে! এখন ফাইল হিসেবে সেভ করুন।");
-            } else {
-                document.execCommand("copy");
+            ta.setSelectionRange(0, 999999);
+        } catch (e) { }
+        let copied = false;
+        try {
+            copied = document.execCommand("copy");
+        } catch (e) { }
+        if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(ta.value).then(() => {
                 safeAlert("✅ কপি হয়েছে!");
-            }
-        } catch (e) {
-            document.execCommand("copy");
+            }).catch(() => {
+                safeAlert("⚠️ ম্যানুয়ালি সিলেক্ট করে কপি করুন");
+            });
+        } else if (copied) {
             safeAlert("✅ কপি হয়েছে!");
+        } else {
+            safeAlert("⚠️ ম্যানুয়ালি সিলেক্ট করে কপি করুন");
         }
     });
 
     document.getElementById("closeExportBtn").addEventListener("click", () => box.remove());
 }
 
-// ---------- IMPORT (FIXED: always creates NEW profiles, never overwrites) ----------
+
+// IMPORT — Android-safe (ALWAYS creates NEW profiles)
 
 document.getElementById("importBtn").addEventListener("click", () => {
-    document.getElementById("importFile").click();
+    const input = document.getElementById("importFile");
+    // Android WebView e programmatic click() file input e fail kore
+    // tai fallback: input visible kore click korabo
+    try {
+        input.click();
+    } catch (e) {
+        console.warn("input.click() failed, using fallback", e);
+        input.style.display = "block";
+    }
 });
 
 document.getElementById("importFile").addEventListener("change", async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
 
-    // Android e FileReader sometimes fails silently; use try/catch + text()
     try {
         let text;
-        if (file.text) {
+        if (typeof file.text === "function") {
             text = await file.text();
         } else {
             text = await new Promise((resolve, reject) => {
@@ -520,17 +565,72 @@ document.getElementById("importFile").addEventListener("change", async (e) => {
                 reader.readAsText(file);
             });
         }
-        await processImport(text);
+        processImport(text);
     } catch (err) {
         console.warn("File read error:", err);
-        safeAlert("❌ ফাইল পড়তে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+        safeAlert("❌ ফাইল পড়তে সমস্যা। আবার চেষ্টা করুন।");
     } finally {
-        // reset input so same file can be re-imported
         e.target.value = "";
     }
 });
 
-async function processImport(text) {
+// Also support paste-import (Android e file picker fail holeo user paste korte parbe)
+document.addEventListener("DOMContentLoaded", () => {
+    // Add paste-import button next to import
+    const importBtnEl = document.getElementById("importBtn");
+    if (importBtnEl && !document.getElementById("pasteImportBtn")) {
+        const pasteBtn = document.createElement("button");
+        pasteBtn.id = "pasteImportBtn";
+        pasteBtn.type = "button";
+        pasteBtn.textContent = "📋 Paste Import";
+        pasteBtn.style.cssText = "flex:1; background:#0ea5e9; color:white; border:none; padding:8px; border-radius:6px; cursor:pointer; margin-left:4px;";
+        importBtnEl.parentNode.appendChild(pasteBtn);
+
+        pasteBtn.addEventListener("click", () => {
+            showPasteImportModal();
+        });
+    }
+});
+
+function showPasteImportModal() {
+    const old = document.getElementById("pasteImportBox");
+    if (old) old.remove();
+
+    const box = document.createElement("div");
+    box.id = "pasteImportBox";
+    box.style.cssText = `
+      position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+      z-index: 99999; display: flex; align-items: center; justify-content: center;
+      padding: 12px; box-sizing: border-box;
+    `;
+    box.innerHTML = `
+      <div style="background:#fff; border-radius:10px; padding:12px; width:100%; max-width:340px;">
+        <h4 style="margin:0 0 8px 0; font-size:13px;">📥 Paste Import</h4>
+        <p style="font-size:11px; color:#475569; margin:0 0 8px 0;">
+          Export করা JSON টেক্সট এখানে পেস্ট করুন:
+        </p>
+        <textarea id="pasteImportArea" placeholder='{"profiles":[...]}' style="width:100%; height:140px; font-size:10px; box-sizing:border-box; border:1px solid #cbd5e1; border-radius:6px; padding:6px;"></textarea>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+          <button id="doPasteImportBtn" style="flex:1; background:#2563eb; color:#fff; border:none; padding:8px; border-radius:6px; cursor:pointer; font-size:12px;">Import</button>
+          <button id="closePasteImportBtn" style="flex:1; background:#64748b; color:#fff; border:none; padding:8px; border-radius:6px; cursor:pointer; font-size:12px;">বন্ধ</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(box);
+
+    document.getElementById("doPasteImportBtn").addEventListener("click", () => {
+        const txt = document.getElementById("pasteImportArea").value;
+        if (!txt.trim()) {
+            safeAlert("কিছু পেস্ট করুন!");
+            return;
+        }
+        processImport(txt);
+        box.remove();
+    });
+    document.getElementById("closePasteImportBtn").addEventListener("click", () => box.remove());
+}
+
+function processImport(text) {
     let importedData;
     try {
         importedData = JSON.parse(text);
@@ -544,15 +644,13 @@ async function processImport(text) {
         return;
     }
 
-    const existingProfiles = (await getStore("profiles")) || [];
+    const existingProfiles = getStore("profiles") || [];
     const importedProfiles = Array.isArray(importedData.profiles) ? importedData.profiles : [];
 
-    // ✅ FIX: Imported প্রতিটি প্রোফাইলের জন্য নতুন ID তৈরি করি
-    // যাতে কখনোই existing প্রোফাইল overwrite না হয়
+    // ✅ FIX: প্রতিটি imported profile এর NEW ID — কখনো existing overwrite হবে না
     const existingIds = new Set(existingProfiles.map((p) => p.id));
     const newProfiles = importedProfiles.map((p) => {
         let id = p.id;
-        // যদি ID conflict করে বা missing হয় → নতুন ID
         if (!id || existingIds.has(id)) {
             id = newId();
         }
@@ -560,27 +658,24 @@ async function processImport(text) {
         return { ...p, id };
     });
 
-    // পুরনো + নতুন = combined (পুরনো কখনোই মুছবে না)
     const combinedProfiles = [...existingProfiles, ...newProfiles];
-    await setStore({ profiles: combinedProfiles });
+    setStore({ profiles: combinedProfiles });
 
-    // customFields merge (imported overwrite করবে custom field এর ক্ষেত্রে, এটা ঠিক আছে)
     if (importedData.customFields && typeof importedData.customFields === "object") {
-        const existingCustom = (await getStore("customFields")) || {};
+        const existingCustom = getStore("customFields") || {};
         const mergedCustom = { ...existingCustom, ...importedData.customFields };
-        await setStore({ customFields: mergedCustom });
+        setStore({ customFields: mergedCustom });
         for (const fieldName in importedData.customFields) addInputToForm(fieldName);
     }
 
-    const addedCount = newProfiles.length;
-    const totalCount = combinedProfiles.length;
-    safeAlert(`✅ ইমপোর্ট সফল!\nনতুন প্রোফাইল যোগ হয়েছে: ${addedCount} টি\nমোট প্রোফাইল: ${totalCount} টি`);
+    safeAlert(`✅ ইমপোর্ট সফল!\nনতুন: ${newProfiles.length} টি\nমোট: ${combinedProfiles.length} টি`);
     renderProfiles();
     renderCustomFieldsList();
 }
 
 
-// 7. Startup
+// STARTUP
+
 
 renderProfiles();
 loadCustomFieldsOnStartup();
