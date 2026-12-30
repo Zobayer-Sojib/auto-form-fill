@@ -382,6 +382,7 @@
 
     // ---------- label fallback (section guarded) ----------
     function fillByLabels(profile) {
+        const custom = profile.__customRules || {};
         const rules = {
             applicantNameBn: ["আবেদনকারীর নাম"],
             applicantNameEn: ["applicant's name", "applicant name (english"],
