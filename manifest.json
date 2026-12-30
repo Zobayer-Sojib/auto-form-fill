@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Auto Form  Fillup (Offline) By Zobayer H Sojib",
-  "version": "1.0",
+  "version": "1.2",
   "description": "আবেদন ফর্ম অটো ফিল — একাধিক প্রোফাইল সহ, সম্পূর্ণ অফলাইন।  no data online sync, use in your local storage, so no risk your info",
   "permissions": [
     "storage",

@@ -1,332 +1,536 @@
 
-//  Auto Form Filler — content.js (Ultimate Final Version)
+(function () {
+    if (window.__autofillLoaded) return;
+    window.__autofillLoaded = true;
 
+    const log = (...a) => console.log("[AutoFill]", ...a);
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const DIRECT_MAPPING = {
-    // Present Address
-    "present_careof": "presentCareOfEn",
-    "present_village": "presentVillageEn",
-    "present_district": "presentDistrictEn",
-    "present_upazila": "presentUpazilaEn",
-    "present_post": "presentPostOfficeEn",
-    "present_postcode": "presentPostCode",
+    const norm = (s) =>
+        (s == null ? "" : String(s)).toLowerCase().replace(/[\u00A0]/g, " ").replace(/\s+/g, " ").trim();
 
-    // Permanent Address
-    "permanent_careof": "permanentCareOfEn",
-    "permanent_village": "permanentVillageEn",
-    "permanent_district": "permanentDistrictEn",
-    "permanent_upazila": "permanentUpazilaEn",
-    "permanent_post": "permanentPostOfficeEn",
-    "permanent_postcode": "permanentPostCode",
+    const normLoose = (s) =>
+        norm(s).replace(/[^a-z0-9\u0980-\u09FF]+/g, " ").replace(/\s+/g, " ").trim();
 
-    // Basic Info
-    "name_bn": "applicantNameBn",
-    "applicant_name_bn": "applicantNameBn",
-    "applicant_name": "applicantNameEn",
-    "father_name_bn": "fatherNameBn",
-    "father_name": "fatherNameEn",
-    "mother_name_bn": "motherNameBn",
-    "mother_name": "motherNameEn",
-    "date_of_birth": "dob",
-    "dob": "dob",
-    "mobile_no": "mobile",
-    "mobile": "mobile",
-    "confirm_mobile": "mobileConfirm",
-    "email": "email",
-    "national_id": "nid",
-    "nid": "nid",
-    "nid_no": "nid",
-    "birth_registration": "birthReg",
-    "birth_registration_no": "birthReg",
-    "passport_no": "passport",
-    "passport": "passport",
-    "marital_status": "marital",
-    "religion": "religion",
-    "gender": "gender",
-    "quota": "quota",
-    "departmental_status": "deptStatus",
-    "departmental": "deptStatus",
-
-    // SSC
-    "ssc_exam": "sscExam",
-    "ssc_roll": "sscRoll",
-    "ssc_roll_no": "sscRoll",
-    "ssc_reg": "sscRegNo",
-    "ssc_registration": "sscRegNo",
-    "ssc_group": "sscGroup",
-    "ssc_board": "sscBoard",
-    "ssc_result": "sscResult",
-    "ssc_passing_year": "sscYear",
-    "ssc_year": "sscYear",
-    "ssc_pass_year": "sscYear",
-
-    // HSC
-    "hsc_exam": "hscExam",
-    "hsc_roll": "hscRoll",
-    "hsc_roll_no": "hscRoll",
-    "hsc_reg": "hscRegNo",
-    "hsc_registration": "hscRegNo",
-    "hsc_group": "hscGroup",
-    "hsc_board": "hscBoard",
-    "hsc_result": "hscResult",
-    "hsc_passing_year": "hscYear",
-    "hsc_year": "hscYear",
-    "hsc_pass_year": "hscYear",
-
-    // Graduation
-    "grad_exam": "gradExam",
-    "graduation_exam": "gradExam",
-    "grad_subject": "gradSubject",
-    "graduation_subject": "gradSubject",
-    "grad_university": "gradUniversity",
-    "university": "gradUniversity",
-    "grad_result": "gradResult",
-    "graduation_result": "gradResult",
-    "grad_passing_year": "gradYear",
-    "graduation_passing_year": "gradYear",
-    "grad_duration": "gradDuration",
-    "course_duration": "gradDuration",
-};
-
-const FIELD_MAPPING = {
-    "applicant name (বাংলা": "applicantNameBn",
-    "applicant's name": "applicantNameEn",
-    "পিতার নাম (বাংলা": "fatherNameBn",
-    "father's name": "fatherNameEn",
-    "মাতার নাম (বাংলা": "motherNameBn",
-    "mother's name": "motherNameEn",
-    "care of": "presentCareOfEn",
-    "village": "presentVillageEn",
-    "post office": "presentPostOfficeEn",
-    "district": "presentDistrictEn",
-    "upazila": "presentUpazilaEn",
-    "post code": "presentPostCode",
-    "birth registration": "birthReg",
-    "passport": "passport",
-    "departmental": "deptStatus",
-    "ssc examination": "sscExam",
-    "ssc roll": "sscRoll",
-    "ssc reg": "sscRegNo",
-    "ssc group": "sscGroup",
-    "ssc board": "sscBoard",
-    "ssc result": "sscResult",
-    "ssc passing": "sscYear",
-    "hsc examination": "hscExam",
-    "hsc roll": "hscRoll",
-    "hsc reg": "hscRegNo",
-    "hsc group": "hscGroup",
-    "hsc board": "hscBoard",
-    "hsc result": "hscResult",
-    "hsc passing": "hscYear",
-    "graduation examination": "gradExam",
-    "graduation exam": "gradExam",
-    "subject/degree": "gradSubject",
-    "university": "gradUniversity",
-    "graduation result": "gradResult",
-    "graduation passing": "gradYear",
-    "course duration": "gradDuration",
-};
-
-function normalizeStr(s) {
-    return (s || "").toString().toLowerCase().replace(/[\s\-_:*()/"'”]/g, "").trim();
-}
-
-function getSmartKey(el) {
-    if (DIRECT_MAPPING[el.name]) return DIRECT_MAPPING[el.name];
-    if (DIRECT_MAPPING[el.id]) return DIRECT_MAPPING[el.id];
-
-    let labelText = "";
-    if (el.id) {
-        const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-        if (lbl) labelText += " " + lbl.innerText;
-    }
-    if (el.closest("label")) labelText += " " + el.closest("label").innerText;
-    const tr = el.closest("tr");
-    if (tr) labelText += " " + tr.innerText;
-
-    labelText = normalizeStr(labelText);
-
-    if (labelText.includes("আবেদনকারীর নাম") && labelText.includes("বাংলা")) return "applicantNameBn";
-
-    for (const [pattern, key] of Object.entries(FIELD_MAPPING)) {
-        let p = normalizeStr(pattern);
-        if (labelText.includes(p)) return key;
-    }
-
-    const parentBox = el.closest("fieldset, form");
-    const isPermanent = parentBox && (parentBox.innerText.includes("স্থায়ী") || parentBox.innerText.toLowerCase().includes("permanent"));
-
-    let elName = normalizeStr(el.name);
-    let elId = normalizeStr(el.id);
-
-    if (elName.includes("careof") || elId.includes("careof")) return isPermanent ? "permanentCareOfEn" : "presentCareOfEn";
-    if (elName.includes("village") || elId.includes("village")) return isPermanent ? "permanentVillageEn" : "presentVillageEn";
-    if (elName.includes("postcode") || elId.includes("postcode")) return isPermanent ? "permanentPostCode" : "presentPostCode";
-    if (elName.includes("post") || elId.includes("post")) return isPermanent ? "permanentPostOfficeEn" : "presentPostOfficeEn";
-
-    return null;
-}
-
-function setInputValue(el, value) {
-    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
-    setter.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    el.dispatchEvent(new Event("blur", { bubbles: true }));
-}
-
-function setSelectValue(el, value) {
-    if (!value) return false;
-    let matched = false;
-    const v = normalizeStr(value);
-
-    for (const opt of el.options) {
-        const ov = normalizeStr(opt.value);
-        const ot = normalizeStr(opt.textContent);
-
-        if (!ov || ov === "select" || ov === "") continue;
-
-        if (ov === v || ot === v || ot.includes(v) || v.includes(ot)) {
-            el.value = opt.value;
-            matched = true;
-            break;
+    const setNativeValue = (el, value) => {
+        try {
+            const proto = el instanceof HTMLTextAreaElement
+                ? HTMLTextAreaElement.prototype
+                : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+            setter.call(el, value);
+        } catch (e) {
+            try { el.value = value; } catch (_) { }
         }
-    }
-    if (matched) {
         el.dispatchEvent(new Event("input", { bubbles: true }));
         el.dispatchEvent(new Event("change", { bubbles: true }));
+        el.dispatchEvent(new Event("blur", { bubbles: true }));
+    };
+
+    const toDateInputValue = (v) => {
+        if (!v) return "";
+        const s = String(v).trim();
+        let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+        if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+        m = s.match(/^(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})$/);
+        if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+        return s;
+    };
+
+    const parseDurationNum = (v) => {
+        const m = String(v || "").match(/\d+/);
+        return m ? parseInt(m[0], 10) : null;
+    };
+
+    // ---------- EXACT name/id ----------
+    const EXACT = {
+        applicantNameBn: ["applicantNameBn", "applicant_name_bn", "name_bn"],
+        applicantNameEn: ["applicantNameEn", "applicant_name_en", "name_en"],
+        fatherNameBn: ["fatherNameBn", "father_name_bn"],
+        fatherNameEn: ["fatherNameEn", "father_name_en"],
+        motherNameBn: ["motherNameBn", "mother_name_bn"],
+        motherNameEn: ["motherNameEn", "mother_name_en"],
+        dob: ["dob", "date_of_birth", "dateofbirth", "dateOfBirth", "birth_date", "birthdate", "birthDate"],
+        nationality: ["nationality"],
+        religion: ["religion"],
+        gender: ["gender", "sex"],
+        nid: ["nid", "national_id", "nationalid", "nid_no"],
+        birthReg: ["birthReg", "birth_reg", "birth_registration", "birthreg"],
+        passport: ["passport", "passport_no"],
+        marital: ["marital", "marital_status"],
+        mobile: ["mobile", "mobile_no", "phone", "phone_no"],
+        mobileConfirm: ["mobileConfirm", "mobile_confirm", "confirm_mobile"],
+        email: ["email", "email_address"],
+        quota: ["quota"],
+        deptStatus: ["deptStatus", "departmental_status", "departmental"],
+
+        presentCareOfBn: ["present_careof_bn", "presentCareOfBn", "present_care_of_bn", "present_careof"],
+        presentCareOfEn: ["present_careof_en", "presentCareOfEn", "present_care_of_en"],
+        presentVillageBn: ["present_village_bn", "presentVillageBn", "present_village", "present_address_bn"],
+        presentVillageEn: ["present_village_en", "presentVillageEn", "present_address_en"],
+        presentDistrictBn: ["present_district_bn", "presentDistrictBn"],
+        presentDistrictEn: ["present_district_en", "presentDistrictEn", "present_district"],
+        presentUpazilaBn: ["present_upazila_bn", "presentUpazilaBn", "present_thana_bn"],
+        presentUpazilaEn: ["present_upazila_en", "presentUpazilaEn", "present_thana_en", "present_upazila"],
+        presentPostOfficeBn: ["present_postoffice_bn", "presentPostOfficeBn", "present_post_office_bn", "present_post_office"],
+        presentPostOfficeEn: ["present_postoffice_en", "presentPostOfficeEn", "present_post_office_en", "present_post_office"],
+        presentPostCode: ["present_postcode", "presentPostCode", "present_post_code"],
+
+        permanentCareOfBn: ["permanent_careof_bn", "permanentCareOfBn", "permanent_care_of_bn", "permanent_careof"],
+        permanentCareOfEn: ["permanent_careof_en", "permanentCareOfEn", "permanent_care_of_en"],
+        permanentVillageBn: ["permanent_village_bn", "permanentVillageBn", "permanent_village", "permanent_address_bn"],
+        permanentVillageEn: ["permanent_village_en", "permanentVillageEn", "permanent_address_en"],
+        permanentDistrictBn: ["permanent_district_bn", "permanentDistrictBn"],
+        permanentDistrictEn: ["permanent_district_en", "permanentDistrictEn", "permanent_district"],
+        permanentUpazilaBn: ["permanent_upazila_bn", "permanentUpazilaBn", "permanent_thana_bn"],
+        permanentUpazilaEn: ["permanent_upazila_en", "permanentUpazilaEn", "permanent_thana_en", "permanent_upazila"],
+        permanentPostOfficeBn: ["permanent_postoffice_bn", "permanentPostOfficeBn", "permanent_post_office_bn", "permanent_post_office"],
+        permanentPostOfficeEn: ["permanent_postoffice_en", "permanentPostOfficeEn", "permanent_post_office_en", "permanent_post_office"],
+        permanentPostCode: ["permanent_postcode", "permanentPostCode", "permanent_post_code"],
+
+        sscExam: ["ssc_exam", "sscExam", "ssc_examination"],
+        sscRoll: ["ssc_roll", "sscRoll", "ssc_roll_no"],
+        sscRegNo: ["ssc_regno", "ssc_reg_no", "sscRegNo", "ssc_registration"],
+        sscGroup: ["ssc_group", "sscGroup"],
+        sscBoard: ["ssc_board", "sscBoard"],
+        sscResult: ["ssc_result", "sscResult"],
+        sscYear: ["ssc_year", "sscYear", "ssc_passing_year"],
+
+        hscExam: ["hsc_exam", "hscExam", "hsc_examination"],
+        hscRoll: ["hsc_roll", "hscRoll", "hsc_roll_no"],
+        hscRegNo: ["hsc_regno", "hsc_reg_no", "hscRegNo", "hsc_registration"],
+        hscGroup: ["hsc_group", "hscGroup"],
+        hscBoard: ["hsc_board", "hscBoard"],
+        hscResult: ["hsc_result", "hscResult"],
+        hscYear: ["hsc_year", "hscYear", "hsc_passing_year"],
+
+        gradExam: ["gra_exam", "gradExam", "grad_exam", "graduation_exam"],
+        gradSubject: ["gra_subject", "gradSubject", "grad_subject", "graduation_subject"],
+        gradSubjectOther: ["gra_subject_other", "gradSubjectOther"],
+        gradUniversity: ["gra_institute", "gradUniversity", "grad_institute", "graduation_institute"],
+        gradUniversityOther: ["gra_institute_other", "gradUniversityOther"],
+        gradResult: ["gra_result", "gradResult", "grad_result", "graduation_result"],
+        gradYear: ["gra_year", "gradYear", "grad_year", "graduation_year", "graduation_passing_year"],
+        gradDuration: ["gra_duration", "gradDuration", "grad_duration", "course_duration"]
+    };
+
+    // ---------- find exact element by name/id (case-insensitive) ----------
+    function getExact(names) {
+        for (const n of names) {
+            const key = norm(n);
+            const el = document.querySelector(`[name="${CSS.escape(key)}"]`);
+            if (el) return el;
+            const el2 = document.querySelector(`[id="${CSS.escape(key)}"]`);
+            if (el2) return el2;
+        }
+        return null;
     }
-    return matched;
-}
 
-function formatDate(str) {
-    if (!str) return str;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-    const m1 = str.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    if (m1) return `${m1[3]}-${m1[2]}-${m1[1]}`;
-    return str;
-}
-async function autofillWithProfile(profile) {
-    let filled = 0;
+    // ---------- fill text/date ----------
+    function fillText(el, value) {
+        if (!el || value == null || value === "") return false;
+        if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+            const type = (el.type || "").toLowerCase();
+            if (type === "date") setNativeValue(el, toDateInputValue(value));
+            else setNativeValue(el, String(value));
+            return true;
+        }
+        return false;
+    }
 
-    // 🎯 ১. National ID এবং Birth Registration-এর Yes/No লজিক
+    // ---------- select option ----------
+    function selectOption(selectEl, value, opts = {}) {
+        if (!selectEl || value == null || value === "") return false;
+        const options = Array.from(selectEl.options);
+        if (!options.length) return false;
 
-    const handleYesNo = (selectName, inputName, profileKey) => {
-        const selectEl = document.querySelector(`select[name="${selectName}"]`);
-        if (selectEl) {
-            // যদি প্রোফাইলে NID বা Birth Reg নম্বর থাকে, তবে Yes সিলেক্ট করব
-            if (profile[profileKey] && profile[profileKey].trim() !== "") {
-
-                // ১. Yes সিলেক্ট করা
-                setSelectValue(selectEl, "Yes");
-
-                // ২. টেলিটকের onChange ফাংশন ট্রিগার করা (যাতে ইনপুট বক্সটি দেখায়)
-                selectEl.dispatchEvent(new Event('change', { bubbles: true }));
-
-                // ৩. ৫০০ মিলিসেকেন্ড (০.৫ সেকেন্ড) অপেক্ষা করে ইনপুট বক্সে ডেটা বসানো
-                setTimeout(() => {
-                    const inputEl = document.querySelector(`input[name="${inputName}"]`);
-                    if (inputEl) {
-                        setInputValue(inputEl, profile[profileKey]);
-                        filled++;
+        if (opts.duration) {
+            const n = parseDurationNum(value);
+            if (n != null) {
+                for (const o of options) {
+                    if (parseDurationNum(o.textContent) === n || parseDurationNum(o.value) === n) {
+                        selectEl.value = o.value;
+                        selectEl.dispatchEvent(new Event("input", { bubbles: true }));
+                        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+                        selectEl.dispatchEvent(new Event("blur", { bubbles: true }));
+                        return true;
                     }
-                }, 500); // দেরি করে দিলাম যাতে টেলিটকের ফর্ম ইনপুট বক্স তৈরি করতে পারে
-
-            } else {
-                // নম্বর না থাকলে No সিলেক্ট করব
-                setSelectValue(selectEl, "No");
-                selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+                }
             }
-            filled++;
+        }
+
+        const target = normLoose(value);
+        if (!target) return false;
+        const scored = [];
+        for (const o of options) {
+            const v = normLoose(o.value);
+            const t = normLoose(o.textContent);
+            let s = 0;
+            if (v === target || t === target) s = 1200;
+            else if (t.startsWith(target) || v.startsWith(target)) s = 900;
+            else if (t.includes(target) || v.includes(target)) s = 700;
+            else if (target.includes(v) && v.length > 2) s = 500;
+            if (o.value && o.value !== "0" && !/^select/i.test(o.value)) s += 10;
+            scored.push({ o, s });
+        }
+        scored.sort((a, b) => b.s - a.s);
+        if (!scored[0] || scored[0].s < 500) return false;
+        selectEl.value = scored[0].o.value;
+        selectEl.dispatchEvent(new Event("input", { bubbles: true }));
+        selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+        selectEl.dispatchEvent(new Event("blur", { bubbles: true }));
+        log("select", value, "=>", scored[0].o.textContent);
+        return true;
+    }
+
+    function hasOtherOption(sel) {
+        return sel && Array.from(sel.options).some(
+            (o) => /other/i.test(o.value) || /other/i.test(o.textContent)
+        );
+    }
+
+    // ---------- wait for AJAX options (short, non-blocking) ----------
+    async function waitForOptions(selectEl, timeout = 2500) {
+        if (!selectEl) return false;
+        const start = Date.now();
+        while (Date.now() - start < timeout) {
+            const opts = Array.from(selectEl.options).filter(
+                (o) => o.value && o.value !== "0" && !/^select/i.test(o.value) && !/^select/i.test(o.textContent)
+            );
+            if (opts.length > 0) return true;
+            await sleep(120);
+        }
+        return false;
+    }
+
+    // ---------- section detection ----------
+    const SECTIONS = {
+        present: ["present address", "বর্তমান ঠিকানা", "present_address", "present"],
+        permanent: ["permanent address", "স্থায়ী ঠিকানা", "permanent_address", "permanent"],
+        ssc: ["ssc", "secondary school certificate"],
+        hsc: ["hsc", "higher secondary certificate"],
+        grad: ["graduation", "equivalent level", "graduate"]
+    };
+
+    function detectSection(el) {
+        let node = el;
+        let depth = 0;
+        while (node && depth < 10) {
+            if (node.querySelectorAll) {
+                const heads = node.querySelectorAll("h1,h2,h3,h4,h5,h6,legend,.section-title,summary,.title,.heading,caption");
+                for (const h of heads) {
+                    const t = norm(h.textContent);
+                    for (const [sec, anchors] of Object.entries(SECTIONS)) {
+                        if (anchors.some((a) => t.includes(a))) return sec;
+                    }
+                }
+            }
+            const cls = norm(node.className || "") + " " + norm(node.id || "");
+            for (const [sec, anchors] of Object.entries(SECTIONS)) {
+                if (anchors.some((a) => cls.includes(a.replace(/\s+/g, "_")) || cls.includes(a))) return sec;
+            }
+            node = node.parentElement;
+            depth++;
+        }
+        return null;
+    }
+
+    // ---------- single field label ----------
+    function fieldLabel(el) {
+        if (el.id) {
+            const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+            if (l) return norm(l.textContent);
+        }
+        const lab = el.closest("label");
+        if (lab) {
+            const c = lab.cloneNode(true);
+            c.querySelectorAll("input,select,textarea").forEach((n) => n.remove());
+            const t = norm(c.textContent);
+            if (t) return t;
+        }
+        const td = el.closest("td");
+        if (td) {
+            const prev = td.previousElementSibling;
+            if (prev) {
+                const t = norm(prev.textContent);
+                if (t && t.length < 120) return t;
+            }
+        }
+        let sib = el.previousElementSibling;
+        let guard = 0;
+        while (sib && guard < 4) {
+            const t = norm(sib.textContent);
+            if (t && t.length < 120 && !/^select$/i.test(t)) return t;
+            sib = sib.previousElementSibling;
+            guard++;
+        }
+        const row = el.closest("tr, .form-group, .field, .row, li");
+        if (row) {
+            const c = row.cloneNode(true);
+            c.querySelectorAll("input,select,textarea").forEach((n) => n.remove());
+            const t = norm(c.textContent);
+            if (t && t.length < 160) return t;
+        }
+        return norm(el.getAttribute("placeholder") || "");
+    }
+
+    // ---------- cascading block ----------
+    async function fillCascadingBlock(prefix, profile) {
+        const isPresent = prefix === "present";
+
+        const districtNames = isPresent
+            ? [...EXACT.presentDistrictEn, ...EXACT.presentDistrictBn, "present_district"]
+            : [...EXACT.permanentDistrictEn, ...EXACT.permanentDistrictBn, "permanent_district"];
+        const upazilaNames = isPresent
+            ? [...EXACT.presentUpazilaEn, ...EXACT.presentUpazilaBn, "present_upazila"]
+            : [...EXACT.permanentUpazilaEn, ...EXACT.permanentUpazilaBn, "permanent_upazila"];
+        const postOfficeNames = isPresent
+            ? [...EXACT.presentPostOfficeEn, ...EXACT.presentPostOfficeBn, "present_post_office", "present_postoffice"]
+            : [...EXACT.permanentPostOfficeEn, ...EXACT.permanentPostOfficeBn, "permanent_post_office", "permanent_postoffice"];
+
+        const districtEl = getExact(districtNames);
+        const upazilaEl = getExact(upazilaNames);
+        const postOfficeEl = getExact(postOfficeNames);
+
+        const districtVal =
+            profile[isPresent ? "presentDistrictEn" : "permanentDistrictEn"] ||
+            profile[isPresent ? "presentDistrictBn" : "permanentDistrictBn"] || "";
+        const upazilaVal =
+            profile[isPresent ? "presentUpazilaEn" : "permanentUpazilaEn"] ||
+            profile[isPresent ? "presentUpazilaBn" : "permanentUpazilaBn"] || "";
+        const postOfficeVal =
+            profile[isPresent ? "presentPostOfficeEn" : "permanentPostOfficeEn"] ||
+            profile[isPresent ? "presentPostOfficeBn" : "permanentPostOfficeBn"] || "";
+
+        let count = 0;
+
+        if (districtEl && districtVal) {
+            if (districtEl.tagName === "SELECT") {
+                await waitForOptions(districtEl, 2000);
+                if (selectOption(districtEl, districtVal)) count++;
+                await sleep(250);
+            } else {
+                if (fillText(districtEl, districtVal)) count++;
+            }
+        }
+
+        if (upazilaEl && upazilaVal) {
+            if (upazilaEl.tagName === "SELECT") {
+                await waitForOptions(upazilaEl, 3000);
+                if (selectOption(upazilaEl, upazilaVal)) count++;
+                await sleep(250);
+            } else {
+                if (fillText(upazilaEl, upazilaVal)) count++;
+            }
+        }
+
+        if (postOfficeEl && postOfficeVal) {
+            if (postOfficeEl.tagName === "SELECT") {
+                await waitForOptions(postOfficeEl, 3000);
+                if (selectOption(postOfficeEl, postOfficeVal)) count++;
+                await sleep(200);
+            } else {
+                if (fillText(postOfficeEl, postOfficeVal)) count++;
+            }
+        }
+
+        const pcNames = isPresent ? EXACT.presentPostCode : EXACT.permanentPostCode;
+        const pcEl = getExact(pcNames);
+        const pcVal = profile[isPresent ? "presentPostCode" : "permanentPostCode"] || "";
+        if (pcEl && pcVal && fillText(pcEl, pcVal)) count++;
+
+        return count;
+    }
+
+    // ---------- exact simple (skip cascading) ----------
+    function fillExactSimple(profile) {
+        let count = 0;
+        const skip = new Set([
+            "presentDistrictBn", "presentDistrictEn", "presentUpazilaBn", "presentUpazilaEn",
+            "presentPostOfficeBn", "presentPostOfficeEn",
+            "permanentDistrictBn", "permanentDistrictEn", "permanentUpazilaBn", "permanentUpazilaEn",
+            "permanentPostOfficeBn", "permanentPostOfficeEn"
+        ]);
+
+        for (const [key, names] of Object.entries(EXACT)) {
+            if (skip.has(key)) continue;
+            const val = profile[key];
+            if (val == null || val === "") continue;
+
+            const el = getExact(names);
+            if (!el) continue;
+
+            if (el.tagName === "SELECT") {
+                const isDur = /duration/i.test(key);
+                const ok = selectOption(el, val, { duration: isDur });
+                if (ok) { count++; continue; }
+                if (hasOtherOption(el) && !key.endsWith("Other")) {
+                    selectOption(el, "Other");
+                    const otherKey = key + "Other";
+                    if (profile[otherKey]) {
+                        const otherEl = getExact(EXACT[otherKey] || []);
+                        if (otherEl && fillText(otherEl, profile[otherKey])) count++;
+                    }
+                    count++;
+                }
+            } else {
+                if (fillText(el, val)) count++;
+            }
+        }
+        return count;
+    }
+
+    // ---------- label fallback (section guarded) ----------
+    function fillByLabels(profile) {
+        const rules = {
+            applicantNameBn: ["আবেদনকারীর নাম"],
+            applicantNameEn: ["applicant's name", "applicant name (english"],
+            fatherNameBn: ["পিতার নাম"],
+            fatherNameEn: ["father's name"],
+            motherNameBn: ["মাতার নাম"],
+            motherNameEn: ["mother's name"],
+            dob: ["date of birth", "জন্ম তারিখ"],
+            nationality: ["nationality", "জাতীয়তা"],
+            religion: ["religion", "ধর্ম"],
+            gender: ["gender", "লিঙ্গ"],
+            nid: ["national id", "nid", "জাতীয় পরিচয়পত্র"],
+            birthReg: ["birth registration", "জন্ম নিবন্ধন"],
+            passport: ["passport", "পাসপোর্ট"],
+            marital: ["marital status", "বৈবাহিক"],
+            mobile: ["mobile number", "মোবাইল", "phone"],
+            mobileConfirm: ["confirm mobile", "মোবাইল নিশ্চিত"],
+            email: ["email", "ইমেইল"],
+            quota: ["quota", "কোটা"],
+            deptStatus: ["departmental status", "বিভাগীয়"],
+
+            presentCareOfBn: ["care of", "careof"],
+            presentCareOfEn: ["care of (english)", "care of english"],
+            presentVillageBn: ["village/ road/ house/ flat", "village / road", "গ্রাম", "বাসা"],
+            presentVillageEn: ["village/ road/ house/ flat (english)", "house/road/village"],
+            presentPostOfficeBn: ["post office", "ডাকঘর"],
+            presentPostOfficeEn: ["post office (english)"],
+            presentUpazilaBn: ["upazila/p.s", "upazila / p.s", "উপজেলা", "থানা"],
+            presentUpazilaEn: ["upazila/p.s (english)", "upazila english"],
+            presentDistrictBn: ["district", "জেলা"],
+            presentDistrictEn: ["district (english)"],
+            presentPostCode: ["post code", "postcode", "পোস্ট কোড"],
+
+            permanentCareOfBn: ["care of", "careof"],
+            permanentCareOfEn: ["care of (english)", "care of english"],
+            permanentVillageBn: ["village/ road/ house/ flat", "village / road", "গ্রাম", "বাসা"],
+            permanentVillageEn: ["village/ road/ house/ flat (english)", "house/road/village"],
+            permanentPostOfficeBn: ["post office", "ডাকঘর"],
+            permanentPostOfficeEn: ["post office (english)"],
+            permanentUpazilaBn: ["upazila/p.s", "upazila / p.s", "উপজেলা", "থানা"],
+            permanentUpazilaEn: ["upazila/p.s (english)", "upazila english"],
+            permanentDistrictBn: ["district", "জেলা"],
+            permanentDistrictEn: ["district (english)"],
+            permanentPostCode: ["post code", "postcode", "পোস্ট কোড"],
+
+            sscExam: ["ssc examination", "ssc exam"],
+            sscRoll: ["ssc roll", "roll no"],
+            sscRegNo: ["ssc reg", "registration"],
+            sscGroup: ["ssc group", "group/subject"],
+            sscBoard: ["ssc board", "board"],
+            sscResult: ["ssc result"],
+            sscYear: ["ssc passing", "passing year"],
+
+            hscExam: ["hsc examination", "hsc exam"],
+            hscRoll: ["hsc roll", "roll no"],
+            hscRegNo: ["hsc reg", "registration"],
+            hscGroup: ["hsc group", "group/subject"],
+            hscBoard: ["hsc board", "board"],
+            hscResult: ["hsc result"],
+            hscYear: ["hsc passing", "passing year"],
+
+            gradExam: ["graduation examination", "examination", "exam"],
+            gradSubject: ["graduation subject", "subject/degree", "subject / degree"],
+            gradUniversity: ["university/inst", "university / inst", "university", "institute"],
+            gradResult: ["graduation result"],
+            gradYear: ["graduation passing year", "passing year"],
+            gradDuration: ["course duration", "duration"]
+        };
+
+        const FIELD_SECTION = {};
+        Object.keys(rules).forEach((k) => {
+            if (k.startsWith("present")) FIELD_SECTION[k] = "present";
+            else if (k.startsWith("permanent")) FIELD_SECTION[k] = "permanent";
+            else if (k.startsWith("ssc")) FIELD_SECTION[k] = "ssc";
+            else if (k.startsWith("hsc")) FIELD_SECTION[k] = "hsc";
+            else if (k.startsWith("grad")) FIELD_SECTION[k] = "grad";
+            else FIELD_SECTION[k] = null;
+        });
+
+        const all = Array.from(document.querySelectorAll("input, select, textarea")).filter((el) => {
+            if (el.disabled) return false;
+            const t = (el.type || "").toLowerCase();
+            if (["hidden", "submit", "button", "reset", "file", "image", "checkbox", "radio"].includes(t)) return false;
+            return true;
+        });
+
+        let count = 0;
+        const filled = new Set();
+
+        for (const el of all) {
+            if (filled.has(el)) continue;
+            if (el.value && el.value.trim() !== "" && !/^select/i.test(el.value)) continue;
+
+            const label = fieldLabel(el);
+            if (!label) continue;
+            const elSection = detectSection(el);
+
+            for (const [key, kws] of Object.entries(rules)) {
+                const val = profile[key];
+                if (val == null || val === "") continue;
+                const needSec = FIELD_SECTION[key];
+                if (needSec && elSection !== needSec) continue;
+                const matched = kws.some((kw) => kw.length >= 3 && label.includes(norm(kw)));
+                if (!matched) continue;
+
+                if (el.tagName === "SELECT") {
+                    const isDur = /duration/i.test(key);
+                    if (selectOption(el, val, { duration: isDur })) {
+                        filled.add(el); count++; break;
+                    }
+                    if (hasOtherOption(el)) {
+                        selectOption(el, "Other");
+                        const otherKey = key + "Other";
+                        if (profile[otherKey]) {
+                            const otherEl = getExact(EXACT[otherKey] || []);
+                            if (otherEl && fillText(otherEl, profile[otherKey])) count++;
+                        }
+                        filled.add(el); count++; break;
+                    }
+                } else {
+                    if (fillText(el, val)) { filled.add(el); count++; break; }
+                }
+            }
+        }
+        return count;
+    }
+
+    // ---------- MAIN ----------
+    window.__autofillWithProfile = async function (profile) {
+        try {
+            let count = 0;
+            count += fillExactSimple(profile);
+            count += await fillCascadingBlock("present", profile);
+            count += await fillCascadingBlock("permanent", profile);
+            count += fillByLabels(profile);
+            log("Total filled:", count);
+            return count;
+        } catch (e) {
+            console.error("[AutoFill] error", e);
+            return 0;
         }
     };
 
-    // ফাংশন কল করা (nid এর জন্য)
-    handleYesNo("nid", "nid_no", "nid");
-    // ফাংশন কল করা (birth registration এর জন্য - আপনার ফর্মে নাম ভিন্ন হলে বদলে নিবেন)
-    handleYesNo("birth_registration", "birth_registration_no", "birthReg");
-
-
-
-    // 🎯 ২. বাকি টেক্সট ইনপুট ফিল করা
-
-    document.querySelectorAll("input, textarea").forEach((el) => {
-        if (el.type === "hidden" || el.disabled || el.readOnly || el.type === "password") return;
-
-        // nid_no এবং birth_registration_no আগেই ফিল করা হয়েছে, তাই স্কিপ করব
-        if (el.name === "nid_no" || el.name === "birth_registration_no") return;
-
-        const key = getSmartKey(el);
-        if (!key) return;
-
-        let value = profile[key];
-        if (!value) return;
-
-        if (key === "dob") value = formatDate(value);
-        if (key === "mobileConfirm" && !profile.mobileConfirm) value = profile.mobile;
-
-        setInputValue(el, value);
-        filled++;
-    });
-
-
-
-    // 🎯 ৩. District সিলেক্ট করা
-
-    document.querySelectorAll("select").forEach((el) => {
-        const key = getSmartKey(el);
-        if (key && key.toLowerCase().includes("district")) {
-            let value = profile[key];
-            if (value) setSelectValue(el, value);
-        }
-    });
-
-
-
-    // 🎯 ৪. ২ সেকেন্ড অপেক্ষা করা (Upazila লোড হওয়ার জন্য)
-
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-
-
-    // 🎯 ৫. Upazila এবং বাকি সব সিলেক্ট ফিল করা
-
-    document.querySelectorAll("select").forEach((el) => {
-        const key = getSmartKey(el);
-        if (!key) return;
-        if (key.toLowerCase().includes("district")) return;
-        if (el.name === "nid" || el.name === "birth_registration") return; // এগুলো আগেই ফিল করেছি
-
-        let value = profile[key];
-        if (value) {
-            if (setSelectValue(el, value)) filled++;
-        }
-    });
-
-
-
-    // 🎯 ৬. টোস্ট মেসেজ দেখানো
-
-    const toast = document.createElement("div");
-    toast.textContent = `✅ ${filled} টি ফিল্ড অটো-ফিল হয়েছে`;
-    Object.assign(toast.style, {
-        position: "fixed", bottom: "20px", right: "20px", zIndex: 999999,
-        background: "#2563eb", color: "#fff", padding: "10px 16px",
-        borderRadius: "8px", fontFamily: "sans-serif", fontSize: "14px",
-        boxShadow: "0 4px 12px rgba(0,0,0,.25)",
-    });
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 3000);
-
-    return filled;
-}
-
-window.__autofillWithProfile = autofillWithProfile;
-
-chrome.storage.local.get(["profiles", "activeProfileId"], (d) => {
-    const p = (d.profiles || []).find((x) => x.id === d.activeProfileId);
-    if (p) {
-        setTimeout(() => autofillWithProfile(p), 1500);
+    if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+        chrome.runtime.onMessage.addListener((msg, _s, sendResponse) => {
+            if (msg?.type === "AUTOFILL" && msg.profile) {
+                window.__autofillWithProfile(msg.profile).then((n) => sendResponse({ filled: n }));
+                return true;
+            }
+        });
     }
-});
+})();
