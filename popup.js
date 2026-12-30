@@ -150,10 +150,17 @@ listEl.addEventListener("click", (e) => {
     }
 });
 
-// ---------------- Save / Update Profile ----------------
-formEl.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const data = Object.fromEntries(new FormData(formEl).entries());
+//  Save / Update Profile
+function saveProfile() {
+    const data = {};
+    // FormData এর বদলে elements থেকে ম্যানুয়ালি সংগ্রহ (Android safe)
+    for (let i = 0; i < formEl.elements.length; i++) {
+        const el = formEl.elements[i];
+        if (!el.name) continue;
+        if (el.type === "submit" || el.type === "button") continue;
+        data[el.name] = el.value;
+    }
+
     let profiles = getStore("profiles") || [];
     const editId = formEl.dataset.editId;
 
@@ -169,6 +176,22 @@ formEl.addEventListener("submit", (e) => {
         safeAlert("✅ নতুন প্রোফাইল সেভ হয়েছে!");
     }
     cancelEdit();
+}
+
+// form submit ব্লক করি, কিন্তু saveProfile নিজে কল করি
+formEl.addEventListener("submit", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    saveProfile();
+    return false;
+});
+
+// Save বাটনে সরাসরি ক্লিক হ্যান্ডলার (submit bypass করে — Android safe)
+document.getElementById("saveBtn").addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    saveProfile();
+    return false;
 });
 
 function cancelEdit() {
